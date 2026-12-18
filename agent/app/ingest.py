@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 from . import ai, archive
 from .config import DOCAI_LOCATION, DOCAI_PROCESSOR, PROJECT, TZ, VISION_MODEL
-from .firebase import db, user_profile, Vector
+from .firebase import db, set_org_context, user_profile, Vector
 
 log = logging.getLogger("saathi.ingest")
 
@@ -181,16 +181,20 @@ def extract_document_offline(data: bytes, mime: str, file_name: str) -> DocExtra
 
 
 def _chunk_doc(chunk_id: str, *, text: str, embed_text: str, members: list[str], chat: dict, extra: dict, recheck: bool = True):
-    vec = ai.embed([embed_text])[0]
+    org_id = chat.get("org_id") or extra.get("org_id", "")
+    set_org_context(org_id)
+    embed_space = ai.active_embed_model(org_id)
+    vec = ai.embed([embed_text], org_id=org_id)[0]
     ref = db.collection("chunks").document(chunk_id)
     data = {
         "text": text,
         "embedding": Vector(vec),
+        "embed_model": embed_space,
         "members": members,
         "chat_id": chat["id"],
         "chat_name": chat.get("name", ""),
         "keywords": ai.keywords(embed_text),
-        "org_id": chat.get("org_id") or extra.get("org_id", ""),
+        "org_id": org_id,
         **extra,
     }
     ref.set(data)
@@ -209,7 +213,8 @@ def _chunk_doc(chunk_id: str, *, text: str, embed_text: str, members: list[str],
 def classify_signals(text: str, sender_name: str, sent_at: datetime, chat: dict) -> Signal | None:
     if not SIGNAL_HINT.search(text or ""):
         return None
-    if ai.client is None:
+    set_org_context(chat.get("org_id"))
+    if not ai.has_llm(chat.get("org_id")):
         return classify_offline(text, sender_name, sent_at)
     member_names = ", ".join(user_profile(u)["name"] for u in chat.get("members", []))
     prompt = f"""You analyse one workplace chat message from an Indian manufacturing company.
@@ -246,6 +251,7 @@ def message_text(m: dict) -> str:
 def process_message(chat_id: str, msg_id: str) -> None:
     chat_snap = db.collection("chats").document(chat_id).get()
     chat = {"id": chat_id, **(chat_snap.to_dict() or {})}
+    set_org_context(chat.get("org_id"))
     if chat.get("ai_excluded"):
         return
     ref = db.collection("chats").document(chat_id).collection("messages").document(msg_id)
@@ -301,8 +307,8 @@ def process_message(chat_id: str, msg_id: str) -> None:
 
 
 def ocr_document(data: bytes, mime: str) -> dict | None:
-    """Document AI OCR (layout-accurate text + confidence). Returns None when not configured or unsupported."""
-    if not DOCAI_PROCESSOR or not (mime == "application/pdf" or mime.startswith("image/")):
+    """Document AI OCR (layout-accurate text + confidence). Skipped in `full_local` cost mode or when not configured."""
+    if not DOCAI_PROCESSOR or ai.get_org_ai_config().get("mode") == "full_local" or not (mime == "application/pdf" or mime.startswith("image/")):
         return None
     from google.cloud import documentai
 
@@ -328,7 +334,7 @@ def ocr_document(data: bytes, mime: str) -> dict | None:
 
 
 def extract_document(data: bytes, mime: str, file_name: str, ocr_text: str = "") -> DocExtract:
-    if ai.client is None:
+    if not ai.has_llm():
         return extract_document_offline(data, mime, file_name)
     prompt = f"""You are a document-intelligence engine for a railway rolling-stock component manufacturer.
 File name: {file_name}
@@ -345,6 +351,7 @@ summary: 2-3 sentences. full_text: the readable text content (max ~4000 characte
 def process_file(chat_id: str, msg_id: str, file_id: str) -> None:
     chat_snap = db.collection("chats").document(chat_id).get()
     chat = {"id": chat_id, **(chat_snap.to_dict() or {})}
+    set_org_context(chat.get("org_id"))
     file_ref = db.collection("files").document(file_id)
     if chat.get("ai_excluded"):
         file_ref.update({"status": "ready", "msg_id": msg_id})

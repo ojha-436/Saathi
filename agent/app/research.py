@@ -29,7 +29,7 @@ from . import ai, jobs, resilience
 from .agent import (_find_person, find_decisions, get_calendar, get_message_context, lookup_document, plant_data, promise_record,
                     revision_status, search_workspace, shift_handover, similar_incidents, who_owes)
 from .config import AGENT_FALLBACK_MODEL, AGENT_MODEL, COMPANY, TASKS_MODE, TZ
-from .firebase import audit, bucket, current_user, db, get_chat_for_member, in_org, role_in, user_profile
+from .firebase import audit, bucket, current_user, db, get_chat_for_member, in_org, role_in, set_org_context, user_profile
 
 log = logging.getLogger("saathi.research")
 router = APIRouter()
@@ -137,7 +137,10 @@ class Report(BaseModel):
 # ---------------- planning ----------------
 
 def _json(prompt: str, schema, thinking: str = "low"):
-    """Structured call with retries; falls back to the second model if the primary stays rate-limited."""
+    """Structured call with retries; uses local Gemma in `full_local` mode, else primary Gemini with fallback."""
+    cfg = ai.get_org_ai_config()
+    if cfg["mode"] == "full_local" or ai.client is None:
+        return ai.generate_json(prompt, schema, model=AGENT_MODEL, quick=(thinking == "low"))
     def call(model: str):
         return ai._retry(lambda: ai.client.models.generate_content(
             model=model, contents=prompt,
@@ -425,6 +428,7 @@ async def execute(run_id: str) -> None:
         log.info("research %s is %s, skipping", run_id, run["status"])
         return
     user = user_profile(run["uid"])
+    set_org_context(run.get("org_id") or user.get("org_id"))
     plan = Plan(**run["plan"])
     progress = Progress(ref)
     attempt = int(run.get("attempts") or 0) + 1
@@ -523,6 +527,7 @@ async def plan_job(run_id: str) -> None:
         return
     run = snap.to_dict()
     user = user_profile(run["uid"])
+    set_org_context(run.get("org_id") or user.get("org_id"))
     try:
         plan = await asyncio.to_thread(make_plan, user, run["goal"], run.get("template", "custom"), run.get("context") or {})
     except Exception as e:

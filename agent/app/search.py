@@ -2,7 +2,8 @@
 from concurrent.futures import ThreadPoolExecutor
 
 from . import ai
-from .firebase import db, DistanceMeasure, FieldFilter, Vector, user_profile
+from .config import EMBED_MODEL, LOCAL_MODE
+from .firebase import db, DistanceMeasure, FieldFilter, set_org_context, Vector, user_profile
 
 
 def user_chats(uid: str) -> dict[str, dict]:
@@ -36,13 +37,22 @@ def _nearest(base, qv: list[float], limit: int = 14) -> list:
                                   limit=limit, distance_result_field="distance").stream())
 
 
+def _space_matches(doc_space: str | None, active_space: str) -> bool:
+    """Prevents mixing incompatible 768-d vector spaces (e.g. gemini-embedding-001 vs embeddinggemma)."""
+    legacy_default = ai.OFFLINE_EMBED_ID if (LOCAL_MODE and ai.embed_client is None) else EMBED_MODEL
+    return (doc_space or legacy_default) == active_space
+
+
 def search(uid: str, query: str, k: int = 8, qv: list[float] | None = None) -> list[dict]:
     """qv: the query's embedding when the caller already has it (saves one embedding call).
 
     Permissions are resolved at query time: chat content is pre-filtered by the caller's CURRENT chats (chat_id IN batches of 30,
     queried in parallel), so joining or leaving a chat never rewrites its indexed content; personal sources (meetings, knowledge,
     email, Drive, records) are pre-filtered by their member list. Results are re-checked against current membership below."""
-    qv = qv or ai.embed([query], task="RETRIEVAL_QUERY")[0]
+    org = user_profile(uid)["org_id"]
+    set_org_context(org)
+    active_space = ai.active_embed_model(org)
+    qv = qv or ai.embed([query], task="RETRIEVAL_QUERY", org_id=org)[0]
     chats = user_chats(uid)
     allowed = set(chats)
     searchable = [c for c, d in chats.items() if not d.get("ai_excluded")]
@@ -54,12 +64,13 @@ def search(uid: str, query: str, k: int = 8, qv: list[float] | None = None) -> l
     for job in jobs:
         for snap in job.result():
             d = snap.to_dict()
+            if not _space_matches(d.get("embed_model"), active_space):
+                continue
             score = 1.0 - float(d.get("distance", 1.0))
             if snap.id not in scored or score > scored[snap.id][0]:
                 scored[snap.id] = (score, d)
 
     toks = ai.keywords(query)
-    org = user_profile(uid)["org_id"]
     if toks and org:
         kq = (db.collection("chunks").where(filter=FieldFilter("org_id", "==", org))
               .where(filter=FieldFilter("keywords", "array_contains_any", toks[:30])).limit(40))

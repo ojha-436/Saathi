@@ -21,6 +21,20 @@ export type UserProfile = {
   calendar_busy?: { start: Timestamp; end: Timestamp }[];
 };
 
+export type AiCostMode = "cloud" | "smart_cost" | "full_local";
+export type AiConfig = {
+  mode: AiCostMode;
+  ollama_url: string;
+  agent_model: string;
+  fast_model: string;
+  vision_model: string;
+  use_local_embed: boolean;
+  local_embed_model?: string;
+  embed_model: string;
+  updated_at?: string | null;
+  updated_by?: string | null;
+};
+
 /** The signed-in user's account and workspace, from GET /api/me. */
 export type Account = {
   uid: string;
@@ -32,7 +46,16 @@ export type Account = {
     id: string;
     name: string;
     domains: string[];
-    settings: { channel_creation?: "everyone" | "admins"; ai_enabled?: boolean; integrations_google?: boolean; voice_us?: boolean; quality_team?: string[]; qr_public?: boolean; shifts?: { name: string; start: string }[] };
+    settings: {
+      channel_creation?: "everyone" | "admins";
+      ai_enabled?: boolean;
+      integrations_google?: boolean;
+      voice_us?: boolean;
+      quality_team?: string[];
+      qr_public?: boolean;
+      shifts?: { name: string; start: string }[];
+      ai_config?: AiConfig;
+    };
   };
   /** Every workspace this account belongs to (the open one is active); more than one when someone also works elsewhere */
   workspaces?: WorkspaceRef[];

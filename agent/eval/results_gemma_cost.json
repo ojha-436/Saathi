@@ -1,0 +1,92 @@
+{
+  "ran_at": "2026-12-18T12:58:08.990058+05:30",
+  "passed": 17,
+  "total": 17,
+  "cases": [
+    {
+      "case": "8 GB laptop selects ultra-light gemma4:e2b + embeddinggemma within 60% RAM",
+      "ok": true,
+      "detail": "model=gemma4:e2b, ram=2.9 GB"
+    },
+    {
+      "case": "16 GB Apple Silicon laptop selects gemma4:e4b + embeddinggemma and detects installed tags",
+      "ok": true,
+      "detail": "model=gemma4:e4b"
+    },
+    {
+      "case": "24 GB vision/QA-heavy plant selects multimodal gemma4:12b",
+      "ok": true,
+      "detail": "model=gemma4:12b"
+    },
+    {
+      "case": "32+ GB research-heavy org selects gemma4:26b-a4b MoE",
+      "ok": true,
+      "detail": "model=gemma4:26b-a4b"
+    },
+    {
+      "case": "Cost estimator computes 100% full_local savings and >=70% smart_cost savings on chat-heavy workloads",
+      "ok": true,
+      "detail": "chat: cloud=$1.61 -> smart=$0.26 (84% saved) -> local=$0"
+    },
+    {
+      "case": "SSRF guard: blocks AWS/GCP link-local metadata IP",
+      "ok": true,
+      "detail": "http://169.254.169.254/latest/meta-data"
+    },
+    {
+      "case": "SSRF guard: blocks metadata.google.internal",
+      "ok": true,
+      "detail": "http://metadata.google.internal"
+    },
+    {
+      "case": "SSRF guard: blocks non-http scheme",
+      "ok": true,
+      "detail": "file:///etc/passwd"
+    },
+    {
+      "case": "SSRF guard: blocks embedded URL credentials",
+      "ok": true,
+      "detail": "http://admin:secret@localhost:11434"
+    },
+    {
+      "case": "SSRF guard: blocks localhost when K_SERVICE (Cloud Run) is set",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "case": "GET /api/admin/ai/status connects to Ollama and recommends gemma4:e4b",
+      "ok": true,
+      "detail": "status=200, rec=gemma4:e4b"
+    },
+    {
+      "case": "POST /api/admin/ai/activate persists full_local config and switches active_embed_space to embeddinggemma",
+      "ok": true,
+      "detail": "\"embeddinggemma\""
+    },
+    {
+      "case": "Vector index health flags legacy chunk needing re-index into embeddinggemma",
+      "ok": true,
+      "detail": "{\"active_embed_space\": \"embeddinggemma\", \"total_chunks\": 1, \"by_model\": {\"hash-offline-768\": 1}, \"needs_reindex\": true, \"mismatched_chunks\": 1, \"reindex\": {\"status\": \"idle\", \"done\": 0, \"total\": 0, \"embed_model\": null, \"error\": null}}"
+    },
+    {
+      "case": "Re-indexer converts chunks to 768-d embeddinggemma with task prefixes and search retrieves them",
+      "ok": true,
+      "detail": "re_res=done, hits=['msg:grp_eng/m1']"
+    },
+    {
+      "case": "Local Gemma generate_json parses Pydantic schemas and renders PDF pages via pypdfium2 ($0 DocAI)",
+      "ok": true,
+      "detail": "heat=H-78120, rendered_pdf_pages=1"
+    },
+    {
+      "case": "POST /api/assistant runs ADK tool loop on local Gemma and records `gemma4:e4b (local \u00b7 $0)` provenance",
+      "ok": true,
+      "detail": "model=gemma4:e4b (local \u00b7 $0), tools=['revision_status']"
+    },
+    {
+      "case": "POST /api/admin/ai/pull enforces catalog allow-list and dispatches valid Gemma pull",
+      "ok": true,
+      "detail": "bad=400, ok=200, pulled=['gemma4:e4b']"
+    }
+  ]
+}

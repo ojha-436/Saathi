@@ -14,7 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from . import admin, ai, connectors, decisions, demo, dossier, drawings, handover, impact, ingest, invites, jobs, knowledge, live, meetings, memory, people, push, records, research, richdoc, sessions, shortcuts, specs, voice, workspaces
+from . import admin, ai, connectors, decisions, demo, dossier, drawings, gemma_advisor, handover, impact, ingest, invites, jobs, knowledge, live, meetings, memory, people, push, records, research, richdoc, sessions, shortcuts, specs, voice, workspaces
 from .agent import ask
 from .plantdata import refresh as plant_refresh
 from .config import ALLOWED_ORIGINS, BQ_TABLE, CRON_SECRET, FAST_MODEL, LOCAL_MODE, SAATHI_ROLE, TZ
@@ -33,6 +33,7 @@ app.include_router(records.router)
 app.include_router(decisions.router)
 app.include_router(memory.router)
 app.include_router(impact.router)
+app.include_router(gemma_advisor.router)
 app.include_router(handover.router)
 app.include_router(knowledge.router)
 app.include_router(live.router)
@@ -992,11 +993,12 @@ async def assistant(body: AskIn, bg: BackgroundTasks, user=Depends(current_user)
     tools = [c["tool"] for c in result["tool_calls"]]
     db.collection("audit_log").add({"uid": user["uid"], "org_id": user["org_id"], "kind": "assistant", "query": text, "tool_calls": result["tool_calls"],
                                     "tools": tools, "latency_ms": latency, "first_token_ms": result.get("first_token_ms"), "ts": now(),
+                                    "model": result.get("model"),
                                     **({"shortcut_id": run["shortcut"]["id"]} if run else {}),
-                                    "cited": len(set(re.findall(r"\[(?:msg|file|meet|dec|rec|mail|drive):[^\]]+\]", result["text"])))})
+                                    "cited": len(set(re.findall(r"\[(?:msg|file|meet|dec|rec|ho|kn|std|mail|drive):[^\]]+\]", result["text"])))})
     bg.add_task(log_event_bigquery, {
         "uid": user["uid"], "query": text[:1000], "tools": json.dumps(tools), "latency_ms": latency,
-        "answer_chars": len(result["text"]), "cited_sources": len(set(re.findall(r"\[(?:msg|file|meet|dec|rec|mail|drive):[^\]]+\]", result["text"]))),
+        "answer_chars": len(result["text"]), "cited_sources": len(set(re.findall(r"\[(?:msg|file|meet|dec|rec|ho|kn|std|mail|drive):[^\]]+\]", result["text"]))),
         "ts": now().isoformat(),
     })
     if is_new:

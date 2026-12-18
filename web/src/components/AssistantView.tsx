@@ -445,6 +445,12 @@ function AnswerProvenance({ m, tourTarget }: { m: AssistantMsg; tourTarget?: boo
           </span>
         )}
 
+        {p?.model?.includes("local") && (
+          <span className="rounded bg-moss-soft px-1.5 py-0.5 font-medium text-moss">
+            Local Gemma · $0 API
+          </span>
+        )}
+
         {p?.latency_ms ? (
           <span className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px] text-muted">
             ⚡ {(p.latency_ms / 1000).toFixed(1)}s

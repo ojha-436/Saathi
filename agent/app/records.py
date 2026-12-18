@@ -96,18 +96,18 @@ async def transcribe(audio: UploadFile = File(...), user=Depends(current_user)):
     rate_limit(user["uid"], "transcribe", 20)
     data, mime = await _read(audio, AUDIO_TYPES, 5 * 1024 * 1024, "audio")
     try:
-        r = await run_in_threadpool(
-            ai.client.models.generate_content,
-            model=VISION_MODEL,
-            contents=[types.Part.from_bytes(data=data, mime_type=mime),
-                      "Transcribe this voice note verbatim for a workplace chat. Hindi words in Roman script (Hinglish, as Indian users type); "
-                      "English words in English; keep part numbers, drawing numbers and units exact. Return only the transcript."],
-            config=types.GenerateContentConfig(temperature=0),
+        transcript = await run_in_threadpool(
+            ai.generate_multimodal_text,
+            "Transcribe this voice note verbatim for a workplace chat. Hindi words in Roman script (Hinglish, as Indian users type); "
+            "English words in English; keep part numbers, drawing numbers and units exact. Return only the transcript.",
+            [types.Part.from_bytes(data=data, mime_type=mime)],
+            VISION_MODEL,
+            0.0,
         )
     except Exception:
         log.exception("transcription failed")
         raise HTTPException(502, "Couldn't transcribe that. Try again.")
-    return {"text": (r.text or "").strip()}
+    return {"text": transcript.strip()}
 
 
 def _counter(org_id: str, kind: str) -> str:
@@ -322,19 +322,24 @@ def create_record(body: RecordIn, bg: BackgroundTasks, user=Depends(current_user
 
 
 def _index(rid: str) -> None:
+    from .firebase import set_org_context
     from .ingest import _chunk_doc
 
     r = db.collection("records").document(rid).get().to_dict()
     if not r:
         return
+    set_org_context(r.get("org_id"))
     f = r["fields"]
     text = f"{r['number']} ({r['type']}, {r['status']}): {f.get('title')}\n{f.get('description') or ''}\n" + "; ".join(
         f"{k}: {v}" for k, v in f.items() if v and k not in ("title", "description", "transcript"))
     if r["type"] in ("ncr", "downtime"):
         from .memory import lesson_text
 
+        embed_space = ai.active_embed_model(r["org_id"])
         # kept out of the record itself so the vector never reaches browsers listening to `records`
-        db.collection("record_vecs").document(rid).set({"org_id": r["org_id"], "type": r["type"], "vec": ai.embed([lesson_text(r)])[0]})
+        db.collection("record_vecs").document(rid).set(
+            {"org_id": r["org_id"], "type": r["type"], "vec": ai.embed([lesson_text(r)], org_id=r["org_id"])[0], "embed_model": embed_space}
+        )
     _chunk_doc(f"rec_{rid}", text=text, embed_text=text, members=r["participants"], chat={"id": f"records_{r['org_id']}", "name": "Plant records", "org_id": r["org_id"]},
                recheck=False, extra={"source_type": "record", "sender_name": r.get("reporter_name") or "Anonymous", "ts": r["created_at"], "ref": f"rec:{rid}"})
 

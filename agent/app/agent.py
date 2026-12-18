@@ -16,7 +16,7 @@ from google.genai import types
 from . import ai, resilience, scope
 from .ingest import message_text
 from .config import AGENT_MODEL, AGENT_THINKING, COMPANY, FAST_MODEL, TZ
-from .firebase import db, FieldFilter, firestore, user_profile
+from .firebase import db, FieldFilter, firestore, set_org_context, user_profile
 from .search import search, user_chats
 
 log = logging.getLogger("saathi.agent")
@@ -473,7 +473,9 @@ async def ask(user: dict, text: str, history: list[dict], on_partial=None) -> di
     on_partial(text) receives the answer as it streams (throttled by the caller)."""
     import asyncio
 
-    if ai.client is None:  # local mode without a Gemini key: answer from search results only
+    set_org_context(user.get("org_id"))
+    resilience.clear_served_model()
+    if not ai.has_llm(user.get("org_id")):  # local mode without Ollama or a Gemini key: answer from search results only
         results = search(user["uid"], text)
         calls = [{"tool": "search_workspace", "args": {"query": text}}]
         if not results:
@@ -499,9 +501,11 @@ async def ask(user: dict, text: str, history: list[dict], on_partial=None) -> di
     # The scope check runs alongside the workspace search, so a work question waits no longer than before
     found, verdict = await asyncio.gather(asyncio.to_thread(prefetch, user["uid"], text), in_scope())
     if not verdict["about_work"]:
+        cfg = ai.get_org_ai_config(user.get("org_id"))
+        scope_model = f"{cfg['fast_model']} (local · scope check)" if cfg["mode"] in ("full_local", "smart_cost") and ai.ollama_reachable(cfg["ollama_url"]) else f"{FAST_MODEL} (scope check)"
         return {"text": scope.refusal(company, verdict["kind"], verdict["hinglish"]), "tool_calls": [{"tool": "scope_check", "args": {"kind": verdict["kind"]}}],
                 "proposed_tasks": [], "charts": [], "prefetched": [], "first_token_ms": int((time.monotonic() - started) * 1000),
-                "model": f"{FAST_MODEL} (scope check)", "out_of_scope": verdict["kind"]}
+                "model": scope_model, "out_of_scope": verdict["kind"]}
     session = await session_service.create_session(
         app_name=APP_NAME,
         user_id=user["uid"],
@@ -546,7 +550,9 @@ async def ask(user: dict, text: str, history: list[dict], on_partial=None) -> di
     proposed = list((final.state if final else {}).get("proposed_tasks", []))
     charts = list((final.state if final else {}).get("charts", []))[:3]
     fallback = (final.state if final else {}).get("fallback_model")
+    served = resilience.get_served_model() or AGENT_MODEL
     await session_service.delete_session(app_name=APP_NAME, user_id=user["uid"], session_id=session.id)
+    model_label = f"{AGENT_MODEL}, fell back to {fallback}" if fallback else served
     return {"text": (reply or streamed).strip() or "Sorry, I couldn't produce an answer.", "tool_calls": tool_calls, "proposed_tasks": proposed,
             "charts": charts, "prefetched": [r["ref"] for r in found], "first_token_ms": first_token_ms,
-            "model": f"{AGENT_MODEL}, fell back to {fallback}" if fallback else AGENT_MODEL}
+            "model": model_label}

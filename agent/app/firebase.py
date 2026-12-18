@@ -1,3 +1,4 @@
+import contextvars
 import logging
 import re
 import time
@@ -7,6 +8,17 @@ from datetime import datetime
 from fastapi import Header, HTTPException
 
 from .config import FILES_BUCKET, LOCAL_MODE, PROJECT, TZ
+
+_current_org: contextvars.ContextVar[str] = contextvars.ContextVar("saathi_org_id", default="")
+
+
+def set_org_context(org_id: str | None) -> None:
+    """Binds the active workspace id to the current async/thread execution context for dynamic AI model routing."""
+    _current_org.set(org_id or "")
+
+
+def get_org_context() -> str:
+    return _current_org.get()
 
 if LOCAL_MODE:
     from .localdb import DistanceMeasure, FieldFilter, LocalBucket, LocalDB, Vector, firestore  # noqa: F401
@@ -291,6 +303,7 @@ def user_from_token(token: str) -> dict:
         from .workspaces import leave_ended
 
         profile = leave_ended(profile)
+    set_org_context(profile.get("org_id"))
     return profile
 
 

@@ -85,13 +85,15 @@ def index_text(uid: str, org_id: str, ref: str, name: str, text: str, source_typ
     pieces = pieces[:120]
     ctx_line = summary.split(". ")[0][:200] if summary else ""
     embed_texts = [f"{name}{' > ' + h if h else ''}\n{ctx_line}\n{p}" for h, p in pieces]
-    vecs = ai.embed(embed_texts, title=name)
+    embed_space = ai.active_embed_model(org_id)
+    vecs = ai.embed(embed_texts, title=name, org_id=org_id)
     for start in range(0, len(pieces), 200):
         wb = db.batch()
         for j in range(start, min(start + 200, len(pieces))):
             h, p = pieces[j]
             data = {
-                "text": p, "section": h or None, "position": j, "embedding": Vector(vecs[j]), "members": [uid], "chat_id": f"knowledge_{uid}",
+                "text": p, "section": h or None, "position": j, "embedding": Vector(vecs[j]), "embed_model": embed_space,
+                "members": [uid], "chat_id": f"knowledge_{uid}",
                 "chat_name": "My knowledge", "keywords": ai.keywords(f"{name} {h} {p}"), "org_id": org_id, "source_type": source_type,
                 "file_name": name, "sender_name": "", "ts": ts, "ref": ref}
             wb.set(db.collection("chunks").document(f"{chunk_prefix}_{j}"), data)
@@ -111,16 +113,19 @@ def extract_text(data: bytes, mime: str, name: str) -> tuple[str, str]:
     if prompt_parts:
         what = "Transcribe this recording verbatim with speaker turns where you can tell them apart (Hindi in Roman script)." if mime in AUDIO_TYPES else \
             "Extract ALL readable text from this document in reading order as plain markdown (tables as markdown tables, describe diagrams in one line each)."
-        r = ai.client.models.generate_content(model=VISION_MODEL, contents=[*prompt_parts, what], config=types.GenerateContentConfig(temperature=0))
-        text = (r.text or "").strip()
+        text = ai.generate_multimodal_text(what, parts=prompt_parts, model=VISION_MODEL, temperature=0.0).strip()
     text = text[:120_000]
     summary = ai.generate_text(f"In one or two plain sentences, what is this document ({name}) about? Text:\n{text[:6000]}") if text else ""
     return text, summary.strip()[:400]
 
 
 def _process(kid: str) -> None:
+    from .firebase import set_org_context
+
     ref = db.collection("knowledge").document(kid)
     k = ref.get().to_dict()
+    if k:
+        set_org_context(k.get("org_id"))
     try:
         data = bucket.blob(k["gcs_path"]).download_as_bytes()
         text, summary = extract_text(data, k["mime"], k["name"])
