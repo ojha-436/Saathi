@@ -88,6 +88,9 @@ def _index(meeting_id: str, m: dict) -> None:
 @router.post("")
 async def create_meeting(bg: BackgroundTasks, title: str = Form(...), held_at: str = Form(""), attendee_ids: str = Form(""),
                          notes: str = Form(""), chat_id: str = Form(""), file: UploadFile | None = File(None), user=Depends(current_user)):
+    from .main import rate_limit
+
+    rate_limit(user["uid"], "meeting", 10)
     title = re.sub(r"\s+", " ", title).strip()[:120]
     if len(title) < 2:
         raise HTTPException(400, "Give the meeting a title")

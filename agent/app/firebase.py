@@ -141,7 +141,7 @@ PUBLIC_DOMAINS = {
     "me.com", "proton.me", "protonmail.com", "aol.com", "rediffmail.com", "zoho.com", "gmx.com", "mail.com",
 }
 
-_PROFILE_TTL = 300  # profiles can be edited; other Cloud Run instances pick changes up within 5 minutes
+_PROFILE_TTL = 15  # short TTL so deactivations and role changes take effect across instances within seconds
 _profiles: dict[str, tuple[float, dict]] = {}
 
 # What a guest may do besides reading and writing in their channels (admins change these per guest)
@@ -274,7 +274,7 @@ def user_from_token(token: str) -> dict:
     """Verifies a Firebase ID token and returns the caller's profile (also used by WebSockets, which can't send headers)."""
     decoded = decode_token(token)
     email = (decoded.get("email") or "").lower()
-    if not decoded.get("email_verified") and not email.endswith("@saathi.demo"):
+    if not decoded.get("email_verified") and decoded["uid"] not in DEMO_USERS:
         raise HTTPException(403, "verify-email: Please verify your email address before accessing the workspace.")
     profile = user_profile(decoded["uid"])
     if not profile["org_id"]:

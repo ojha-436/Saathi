@@ -1,5 +1,7 @@
+import hmac
 import json
 import logging
+import os
 import re
 import threading
 import time
@@ -55,12 +57,34 @@ UPLOAD_TYPES = {
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".txt": "text/plain", ".vtt": "text/vtt",
 }
 
+def _valid_upload_bytes(ext: str, data: bytes) -> bool:
+    if not data:
+        return False
+    if ext == ".pdf":
+        return data.startswith(b"%PDF-")
+    if ext == ".png":
+        return data.startswith(b"\x89PNG\r\n\x1a\n")
+    if ext in (".jpg", ".jpeg"):
+        return data.startswith(b"\xff\xd8\xff")
+    if ext == ".webp":
+        return len(data) >= 12 and data.startswith(b"RIFF") and data[8:12] == b"WEBP"
+    if ext in (".docx", ".xlsx"):
+        return data.startswith(b"PK\x03\x04")
+    if ext in (".txt", ".vtt"):
+        return b"\x00" not in data[:4096]
+    return False
+
+
 _hits: dict[tuple[str, str], list[float]] = {}
 
 
 def rate_limit(uid: str, bucket_name: str, per_minute: int) -> None:
     """Per-instance sliding window; enough to stop runaway clients and scripted abuse."""
     t = time.monotonic()
+    if len(_hits) > 5000:
+        for k, v in list(_hits.items()):
+            if not v or t - v[-1] >= 60:
+                _hits.pop(k, None)
     key = (uid, bucket_name)
     recent = [x for x in _hits.get(key, []) if t - x < 60]
     if len(recent) >= per_minute:
@@ -623,6 +647,8 @@ async def upload_file(chat_id: str, bg: BackgroundTasks, file: UploadFile = File
     data = await file.read()
     if len(data) > MAX_UPLOAD:
         raise HTTPException(413, "File too large (max 20 MB)")
+    if not _valid_upload_bytes(ext, data):
+        raise HTTPException(415, "That file's contents don't match its file extension.")
     file_id = uuid.uuid4().hex[:20]
     path = f"chats/{chat_id}/{file_id}/{file.filename}"
     bucket.blob(path).upload_from_string(data, content_type=UPLOAD_TYPES[ext])
@@ -651,13 +677,21 @@ def download_file(file_id: str, user=Depends(current_user)):
     f = snap.to_dict()
     get_chat_for_member(f["chat_id"], user["uid"])  # current membership, not just the copy on the file
     data = bucket.blob(f["gcs_path"]).download_as_bytes()
-    return Response(data, media_type=f.get("mime") or "application/octet-stream",
-                    headers={"Content-Disposition": f'inline; filename="{f["name"]}"', "X-Content-Type-Options": "nosniff"})
+    return Response(
+        data,
+        media_type=f.get("mime") or "application/octet-stream",
+        headers={
+            "Content-Disposition": f'inline; filename="{f["name"]}"',
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "sandbox; default-src 'none'",
+        },
+    )
 
 
 @app.post("/api/chats/{chat_id}/summarize")
 def summarize_chat(chat_id: str, user=Depends(current_user)):
     require_ai(user)
+    rate_limit(user["uid"], "summarize", 10)
     chat = get_chat_for_member(chat_id, user["uid"])
     col = db.collection("chats").document(chat_id).collection("messages")
     snaps = list(col.order_by("ts", direction=firestore.Query.DESCENDING).limit(60).stream())
@@ -913,6 +947,8 @@ async def assistant(body: AskIn, bg: BackgroundTasks, user=Depends(current_user)
     text = body.text.strip()
     if not text:
         raise HTTPException(400, "Empty message")
+    if len(text) > 4000:
+        raise HTTPException(400, "That question is too long (max 4,000 characters)")
     require_ai(user)
     rate_limit(user["uid"], "assistant", 20)
     if not (org_of(user).get("settings") or {}).get("ai_enabled", True):
@@ -1108,7 +1144,7 @@ def read_notifications(user=Depends(current_user)):
 @app.post("/api/cron/reminders")
 def fire_reminders(x_cron_secret: str = Header(default="")):
     """Called every minute by Cloud Scheduler: turns due tasks into notifications."""
-    if x_cron_secret != CRON_SECRET:
+    if (os.getenv("K_SERVICE") and CRON_SECRET == "dev-cron-secret") or not hmac.compare_digest(x_cron_secret, CRON_SECRET):
         raise HTTPException(403, "Forbidden")
     q = db.collection("tasks").where(filter=FieldFilter("status", "==", "open")).where(filter=FieldFilter("due_at", "<=", now()))
     fired = 0
@@ -1166,6 +1202,9 @@ def set_ai_exclude(chat_id: str, body: ExcludeIn, bg: BackgroundTasks, user=Depe
     """Privacy control: an excluded chat is removed from the assistant's index and never searched."""
     from . import archive
 
+    if is_guest(user):
+        raise HTTPException(403, "Guests can't change AI indexing settings")
+    rate_limit(user["uid"], "ai_exclude", 4)
     get_chat_for_member(chat_id, user["uid"])
     db.collection("chats").document(chat_id).update({"ai_excluded": body.excluded, "ai_excluded_by": user["name"]})
     if body.excluded:

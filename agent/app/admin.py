@@ -282,8 +282,9 @@ def invite(body: InviteIn, admin=Depends(admin_user)):
         data.update({"guest": {"dm": body.guest_dm, "ai": body.guest_ai}, "access_until": fixed,
                      "access_days": None if fixed else body.access_days})
     again = ref is not None
+    send_email = body.send_email and not demo.is_demo(admin)
     if again:
-        if body.send_email and inv.recently_emailed(ref.get().to_dict()):
+        if send_email and inv.recently_emailed(ref.get().to_dict()):
             raise HTTPException(429, "An invite email just went to this address. Give it a minute before sending again.")
         ref.update(data)
     else:
@@ -291,7 +292,7 @@ def invite(body: InviteIn, admin=Depends(admin_user)):
         ref.set({**data, "created_at": datetime.now(TZ)})
     path = inv.new_link(ref)
     org_name = (db.collection("orgs").document(admin["org_id"]).get().to_dict() or {}).get("name", "")
-    delivery = inv.deliver(ref, org_name, path) if body.send_email else None
+    delivery = inv.deliver(ref, org_name, path) if send_email else None
     audit(admin, "member.reinvited" if again else "member.invited", email, org_role=body.org_role, channels=names,
           email=(delivery or {}).get("status", "link"))
     return {"ok": True, "id": ref.id, "path": path, "again": again, "note": note, "delivery": _delivery(delivery)}
@@ -317,12 +318,13 @@ def invite_link(invite_id: str, body: LinkIn, admin=Depends(admin_user)):
         raise HTTPException(400, f"{inv.email_of(snap)} has already joined")
     if d.get("org_role") in ("admin", "owner"):
         demo.guard(admin)
-    if body.send_email and inv.recently_emailed(d):
+    send_email = body.send_email and not demo.is_demo(admin)
+    if send_email and inv.recently_emailed(d):
         raise HTTPException(429, "An invite email just went to this address. Give it a minute before sending again.")
     ref = _move_to_link_invite(snap)
     path = inv.new_link(ref)
     org_name = (db.collection("orgs").document(admin["org_id"]).get().to_dict() or {}).get("name", "")
-    delivery = inv.deliver(ref, org_name, path) if body.send_email else None
+    delivery = inv.deliver(ref, org_name, path) if send_email else None
     audit(admin, "member.invite_resent" if body.send_email else "member.invite_link", inv.email_of(snap), email=(delivery or {}).get("status", "link"))
     return {"ok": True, "id": ref.id, "path": path, "delivery": _delivery(delivery)}
 

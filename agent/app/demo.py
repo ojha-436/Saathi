@@ -23,7 +23,7 @@ LOOK_ONLY = "Demo logins are shared by everyone trying Saathi, so they can look 
 
 def is_demo(user: dict) -> bool:
     """One of the shared demo logins (the ones whose password is public)."""
-    return user.get("uid") in USERS
+    return user.get("uid") in USERS or (user.get("email") or "").lower().endswith(DOMAIN)
 
 
 def guard(user: dict, message: str = LOOK_ONLY) -> None:
