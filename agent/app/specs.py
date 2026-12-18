@@ -173,6 +173,10 @@ def norm_prop(p: str) -> str | None:
 def reindex(sid: str, s: dict, data: bytes | None = None) -> bool:
     """Sends the document to Agent Search, retrying transient errors (network, 5xx) with backoff."""
     import time
+    from .config import LOCAL_MODE
+
+    if LOCAL_MODE or ai.get_org_ai_config(s.get("org_id")).get("mode") == "full_local":
+        return False
 
     data = data or bucket.blob(s["gcs_path"]).download_as_bytes()
     ref = db.collection("standards").document(sid)
@@ -196,6 +200,9 @@ async def index_standard(sid: str) -> None:
     if not snap.exists or snap.get("status") not in ("processing", "retrying"):
         return
     s = snap.to_dict()
+    from .firebase import set_org_context
+
+    set_org_context(s.get("org_id"))
     data = bucket.blob(s["gcs_path"]).download_as_bytes()
     reindex(sid, s, data)
     try:
@@ -347,6 +354,9 @@ async def run_check(file_id: str) -> None:
         return
     t0 = datetime.now(TZ)
     org_id = f.get("org_id", "")
+    from .firebase import set_org_context
+
+    set_org_context(org_id)
     text = f.get("ocr_text") or f.get("extracted_text") or ""
     mtc = None
     if len(text) > 200:  # fast path: structured extraction from the OCR text (seconds); vision only if that comes back thin

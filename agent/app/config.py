@@ -33,6 +33,17 @@ TTS_MODEL = os.getenv("TTS_MODEL", "gemini-2.5-flash-tts")
 VOICE_MODEL = os.getenv("VOICE_MODEL", "gemini-3.8-live")
 VOICE_LOCATION = os.getenv("VOICE_LOCATION", "us-central1")
 
+# Local Gemma & EmbeddingGemma cost-optimizer defaults (laptop Ollama or allow-listed LAN/VPC endpoint)
+# Use LiteLLM's bundled cost map so offline / air-gapped laptops never stall trying to fetch GitHub on import.
+os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
+ALLOWED_OLLAMA_HOSTS = {h.strip().lower() for h in os.getenv("ALLOWED_OLLAMA_HOSTS", "").split(",") if h.strip()}
+LOCAL_AGENT_MODEL = os.getenv("LOCAL_AGENT_MODEL", "gemma4:e4b")
+LOCAL_FAST_MODEL = os.getenv("LOCAL_FAST_MODEL", "gemma4:e2b")
+LOCAL_VISION_MODEL = os.getenv("LOCAL_VISION_MODEL", "gemma4:e4b")
+LOCAL_EMBED_MODEL = os.getenv("LOCAL_EMBED_MODEL", "embeddinggemma")
+DEFAULT_AI_MODE = os.getenv("AI_COST_MODE", "full_local" if (LOCAL_MODE and not GEMINI_API_KEY) else "cloud")
+
 FILES_BUCKET = os.getenv("FILES_BUCKET", "aibuildergc-saathi-files")
 CRON_SECRET = os.getenv("CRON_SECRET", "dev-cron-secret")
 ALLOWED_ORIGINS = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "http://localhost:3000").split(",") if o.strip()]

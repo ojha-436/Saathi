@@ -51,9 +51,19 @@ def similar(org_id: str, text: str, *, exclude: str | None = None, limit: int = 
     """Past NCR/downtime records most like `text`. Identifier matches (same drawing, part, machine, defect) add to the score."""
     if not text.strip():
         return []
-    qv = ai.embed([text[:2000]], task="RETRIEVAL_QUERY")[0]
+    from .config import EMBED_MODEL, LOCAL_MODE
+    from .firebase import set_org_context
+
+    set_org_context(org_id)
+    active_space = ai.active_embed_model(org_id)
+    legacy_default = ai.OFFLINE_EMBED_ID if (LOCAL_MODE and ai.embed_client is None) else EMBED_MODEL
+    qv = ai.embed([text[:2000]], task="RETRIEVAL_QUERY", org_id=org_id)[0]
     fields = fields or {}
-    vecs = {s.id: s.get("vec") for s in db.collection("record_vecs").where(filter=FieldFilter("org_id", "==", org_id)).stream()}
+    vecs = {
+        s.id: s.get("vec")
+        for s in db.collection("record_vecs").where(filter=FieldFilter("org_id", "==", org_id)).stream()
+        if ((s.to_dict() or {}).get("embed_model") or legacy_default) == active_space
+    }
     out = []
     for s in db.collection("records").where(filter=FieldFilter("org_id", "==", org_id)).stream():
         r = s.to_dict()

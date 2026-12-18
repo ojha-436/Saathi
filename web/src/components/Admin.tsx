@@ -1,10 +1,10 @@
 "use client";
 
 import clsx from "clsx";
-import { BarChart3, Building2, Check, Copy, Globe, Hash, History, Loader2, Lock, MailPlus, RefreshCw, Settings2, ShieldCheck, Trash2, UserX, Users, X } from "@/lib/icons";
+import { AlertTriangle, BarChart3, Building2, Check, CheckCircle2, Copy, Globe, Hash, History, Loader2, Lock, MailPlus, Plug, RefreshCw, Settings2, ShieldCheck, Sparkles, Trash2, UserX, Users, X } from "@/lib/icons";
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
-import type { GuestAccess, OrgRole } from "@/lib/types";
+import type { AiCostMode, GuestAccess, OrgRole } from "@/lib/types";
 import { Avatar, ROLE_LABEL, Switch } from "./bits";
 import { useWs } from "./ctx";
 
@@ -24,7 +24,7 @@ type Invite = {
 };
 type ChannelRow = { id: string; name: string; visibility: string; members: number; owners: string[]; created_by: string; last_activity: string | null; ai_excluded: boolean };
 type AuditRow = { ts: string | null; actor: string; action: string; target: string; meta: Record<string, unknown> };
-type Tab = "impact" | "members" | "invites" | "channels" | "workspace" | "audit";
+type Tab = "impact" | "ai" | "members" | "invites" | "channels" | "workspace" | "audit";
 
 const ago = (iso: string | null) => {
   if (!iso) return "—";
@@ -53,6 +53,9 @@ const ACTION_LABEL: Record<string, string> = {
   "channel.deleted": "deleted channel",
   "channel.deleted_by_admin": "deleted channel (admin)",
   "workspace.updated": "updated workspace settings",
+  "workspace.ai_config_updated": "activated AI cost & model mode",
+  "workspace.ai_model_pull": "started downloading local Gemma model",
+  "workspace.ai_reindex_started": "started re-indexing workspace embeddings",
   "user.sessions_revoked": "signed out of all sessions",
   "assistant.query": "asked Saathi a question",
 };
@@ -62,6 +65,7 @@ export function AdminView() {
   const [tab, setTab] = useState<Tab>("impact");
   const tabs: [Tab, string, typeof Users][] = [
     ["impact", "Impact", BarChart3],
+    ["ai", "AI & Cost", Sparkles],
     ["members", "Members", Users],
     ["invites", "Invites", MailPlus],
     ["channels", "Channels", Hash],
@@ -90,6 +94,7 @@ export function AdminView() {
       <div className="scrollbar-thin flex-1 overflow-y-auto bg-canvas/50 px-4 py-5 lg:px-8">
         <div className="mx-auto max-w-5xl">
           {tab === "impact" && <ImpactTab />}
+          {tab === "ai" && <AiCostTab />}
           {tab === "members" && <MembersTab />}
           {tab === "invites" && <InvitesTab />}
           {tab === "channels" && <ChannelsTab />}
@@ -999,6 +1004,716 @@ function ImpactTab() {
           <Stat label="Wrong-revision scans blocked" value={d.drawing_control.blocked_scans} sub={`${d.drawing_control.qr_scans} QR scans · ${d.drawing_control.superseded_revisions_guarded} superseded revisions guarded`} />
         </div>
       </div>
+    </div>
+  );
+}
+
+type GemmaModelMeta = {
+  tag: string;
+  name: string;
+  tier: string;
+  params: string;
+  ram_gb: number;
+  min_host_ram_gb: number;
+  context_k: number;
+  modalities: string[];
+  tool_tier: string;
+  speed: string;
+  best_for: string;
+};
+
+type EmbedModelMeta = {
+  tag: string;
+  name: string;
+  ram_gb: number;
+  dimensions: number;
+  languages: string;
+  best_for: string;
+};
+
+type AiAdvisorStatus = {
+  active_config: {
+    mode: AiCostMode;
+    ollama_url: string;
+    agent_model: string;
+    fast_model: string;
+    vision_model: string;
+    use_local_embed: boolean;
+    local_embed_model?: string;
+    embed_model: string;
+    active_embed_space: string;
+    updated_at?: string | null;
+    updated_by?: string | null;
+  };
+  catalog: { llm: GemmaModelMeta[]; embed: EmbedModelMeta[] };
+  usage: {
+    window_days: number;
+    profile_kind: string;
+    profile_label: string;
+    is_cold_start: boolean;
+    counts: {
+      fast_ops: number;
+      simple_qa: number;
+      agentic_ops: number;
+      vision_ops: number;
+      research_ops: number;
+      embed_ops: number;
+      total_questions: number;
+      total_files: number;
+      indexed_chunks: number;
+    };
+    shares_pct: { fast_and_simple: number; agentic: number; vision: number; research: number };
+    hinglish_pct: number;
+    top_tools: string[];
+    chunk_embed_models: Record<string, number>;
+  };
+  hardware: {
+    on_cloud_run: boolean;
+    detected_ram_gb: number | null;
+    effective_ram_gb: number;
+    usable_model_ram_gb: number;
+    cpu: string;
+    cores: number | null;
+  };
+  ollama: {
+    url: string;
+    reachable: boolean;
+    installed: { name: string; short: string; size_gb: number }[];
+    error: string | null;
+  };
+  recommendation: {
+    recommended_mode: AiCostMode;
+    agent_model: string;
+    fast_model: string;
+    vision_model: string;
+    embed_model: string;
+    use_local_embed: boolean;
+    total_ram_gb: number;
+    reasons: string[];
+    cli_setup: string;
+  };
+  costs: {
+    cloud_monthly_usd: number;
+    smart_cost_monthly_usd: number;
+    smart_cost_cloud_embed_usd: number;
+    full_local_monthly_usd: number;
+    smart_savings_usd: number;
+    smart_savings_pct: number;
+    full_local_savings_usd: number;
+    full_local_savings_pct: number;
+    scale_note: string | null;
+    assumptions_usd: Record<string, number>;
+  };
+  runtime_stats: {
+    local_llm_calls: number;
+    cloud_llm_calls: number;
+    local_embed_calls: number;
+    cloud_embed_calls: number;
+    fallbacks_to_local: number;
+  };
+  vector_index: {
+    active_embed_space: string;
+    total_chunks: number;
+    by_model: Record<string, number>;
+    needs_reindex: boolean;
+    mismatched_chunks: number;
+    reindex: { status: "idle" | "running" | "done" | "failed"; done: number; total: number; embed_model: string | null; error: string | null };
+  };
+  pulls: Record<string, { model: string; status: "pulling" | "done" | "failed"; detail: string; updated_at: string }>;
+  can_modify: boolean;
+};
+
+const MODE_META: Record<AiCostMode, { label: string; badge: string; desc: string }> = {
+  full_local: {
+    label: "Full Local Gemma + EmbeddingGemma",
+    badge: "$0 API · 100% Savings",
+    desc: "Every question, ADK tool call, PDF/photo extraction, and 768-d embedding runs locally on laptop Ollama. Zero cloud AI cost and 100% on-device privacy.",
+  },
+  smart_cost: {
+    label: "Smart Hybrid Cost-Saver",
+    badge: "~70–85% Savings",
+    desc: "Offloads scope checks, promise/decision classifiers, shortcuts, simple Q&A, and 429 rate-limit fallbacks to local Gemma; keeps multi-agent Research on Cloud Gemini.",
+  },
+  cloud: {
+    label: "Cloud Gemini (Default)",
+    badge: "Cloud Managed",
+    desc: "All generation and embeddings run on Google Cloud Gemini & Vertex AI Search with automatic model fallback.",
+  },
+};
+
+function AiCostTab() {
+  const { toast } = useWs();
+  const [days, setDays] = useState(30);
+  const [ramOverride, setRamOverride] = useState<number | null>(() => {
+    if (typeof navigator !== "undefined" && "deviceMemory" in navigator) {
+      const dm = Number((navigator as Navigator & { deviceMemory?: number }).deviceMemory);
+      return dm >= 4 ? dm : null;
+    }
+    return null;
+  });
+  const [data, setData] = useState<AiAdvisorStatus | null>(null);
+  const [mode, setMode] = useState<AiCostMode>("cloud");
+  const [ollamaUrl, setOllamaUrl] = useState("http://localhost:11434");
+  const [agentModel, setAgentModel] = useState("gemma4:e4b");
+  const [fastModel, setFastModel] = useState("gemma4:e2b");
+  const [useLocalEmbed, setUseLocalEmbed] = useState(true);
+  const [initialized, setInitialized] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [probing, setProbing] = useState(false);
+
+  const fetchStatus = useCallback(
+    async (probeUrl?: string) => {
+      const qs = new URLSearchParams({ days: String(days) });
+      if (ramOverride) qs.set("client_ram_gb", String(ramOverride));
+      if (probeUrl) qs.set("ollama_url", probeUrl);
+      const res = await api<AiAdvisorStatus>(`/api/admin/ai/status?${qs.toString()}`);
+      setData(res);
+      if (!initialized) {
+        setMode(res.active_config.mode);
+        setOllamaUrl(res.active_config.ollama_url);
+        setAgentModel(res.active_config.agent_model);
+        setFastModel(res.active_config.fast_model);
+        setUseLocalEmbed(res.active_config.use_local_embed);
+        setInitialized(true);
+      }
+    },
+    [days, ramOverride, initialized],
+  );
+
+  const load = useCallback(
+    (probeUrl?: string) => {
+      fetchStatus(probeUrl).catch((e) => toast((e as Error).message));
+    },
+    [fetchStatus, toast],
+  );
+
+  useEffect(() => {
+    let active = true;
+    const qs = new URLSearchParams({ days: String(days) });
+    if (ramOverride) qs.set("client_ram_gb", String(ramOverride));
+    api<AiAdvisorStatus>(`/api/admin/ai/status?${qs.toString()}`)
+      .then((res) => {
+        if (!active) return;
+        setData(res);
+        if (!initialized) {
+          setMode(res.active_config.mode);
+          setOllamaUrl(res.active_config.ollama_url);
+          setAgentModel(res.active_config.agent_model);
+          setFastModel(res.active_config.fast_model);
+          setUseLocalEmbed(res.active_config.use_local_embed);
+          setInitialized(true);
+        }
+      })
+      .catch((e) => {
+        if (active) toast((e as Error).message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [days, ramOverride, initialized, toast]);
+
+  const anyBusy =
+    data?.vector_index.reindex.status === "running" ||
+    Object.values(data?.pulls ?? {}).some((p) => p.status === "pulling");
+
+  useEffect(() => {
+    if (!anyBusy) return;
+    const id = setInterval(() => load(), 2500);
+    return () => clearInterval(id);
+  }, [anyBusy, load]);
+
+  if (!data) return <Loading />;
+
+  const { usage, hardware, ollama, recommendation: rec, costs, runtime_stats: stats, vector_index: vIndex } = data;
+  const installedSet = new Set([...ollama.installed.map((m) => m.short), ...ollama.installed.map((m) => m.name)]);
+  const embedMeta = data.catalog.embed[0];
+  const embedInstalled = installedSet.has(embedMeta.tag);
+
+  const projectedMonthly =
+    mode === "full_local"
+      ? costs.full_local_monthly_usd
+      : mode === "smart_cost"
+        ? useLocalEmbed
+          ? costs.smart_cost_monthly_usd
+          : costs.smart_cost_cloud_embed_usd
+        : costs.cloud_monthly_usd;
+  const monthlySaved = Math.max(0, +(costs.cloud_monthly_usd - projectedMonthly).toFixed(2));
+  const savedPct = costs.cloud_monthly_usd > 0 ? Math.round((monthlySaved / costs.cloud_monthly_usd) * 100) : mode === "full_local" ? 100 : 0;
+
+  function applyRecommended() {
+    setMode(rec.recommended_mode);
+    setAgentModel(rec.agent_model);
+    setFastModel(rec.fast_model);
+    setUseLocalEmbed(rec.use_local_embed);
+    toast(`Selected ${rec.agent_model} + ${rec.embed_model} (${MODE_META[rec.recommended_mode].label}). Click Activate below to apply.`);
+  }
+
+  async function probeEndpoint() {
+    setProbing(true);
+    try {
+      await load(ollamaUrl);
+      toast("Refreshed Ollama status and hardware recommendation.");
+    } finally {
+      setProbing(false);
+    }
+  }
+
+  async function pullTag(tag: string) {
+    try {
+      await api("/api/admin/ai/pull", { json: { model: tag, ollama_url: ollamaUrl } });
+      toast(`Started pulling ${tag} via Ollama…`);
+      await load(ollamaUrl);
+    } catch (e) {
+      toast((e as Error).message);
+    }
+  }
+
+  async function activate() {
+    const switchingEmbed =
+      (mode === "full_local" || (mode === "smart_cost" && useLocalEmbed)) !==
+      (data?.active_config.mode === "full_local" || (data?.active_config.mode === "smart_cost" && data?.active_config.use_local_embed));
+    let reindex = true;
+    if (switchingEmbed && (vIndex.total_chunks > 0)) {
+      reindex = confirm(
+        `Switching the 768-d embedding model will re-embed ${vIndex.total_chunks} indexed workspace chunks in the background so search stays accurate. Re-index now?`,
+      );
+    }
+    setSaving(true);
+    try {
+      await api("/api/admin/ai/activate", {
+        json: {
+          mode,
+          ollama_url: ollamaUrl,
+          agent_model: agentModel,
+          fast_model: fastModel,
+          vision_model: agentModel,
+          use_local_embed: mode === "full_local" ? true : mode === "cloud" ? false : useLocalEmbed,
+          local_embed_model: embedMeta.tag,
+          reindex,
+        },
+      });
+      toast(`Activated ${MODE_META[mode].label}.`);
+      await load(ollamaUrl);
+    } catch (e) {
+      toast((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function runReindex() {
+    try {
+      await api("/api/admin/ai/reindex", { json: {} });
+      toast("Workspace embedding re-index started.");
+      await load();
+    } catch (e) {
+      toast((e as Error).message);
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      {/* Window & Laptop RAM target bar */}
+      <div className="flex flex-wrap items-center gap-2">
+        {[7, 30, 90].map((n) => (
+          <button
+            key={n}
+            onClick={() => setDays(n)}
+            aria-pressed={days === n}
+            className={clsx("h-7 rounded-full border px-2.5 text-xs font-medium", days === n ? "border-brand bg-brand-soft text-brand" : "border-border text-muted")}
+          >
+            Usage: {n}d
+          </button>
+        ))}
+        <label className="ml-auto flex items-center gap-1.5 text-xs text-muted">
+          Laptop RAM target:
+          <select
+            value={ramOverride ?? hardware.effective_ram_gb}
+            onChange={(e) => setRamOverride(Number(e.target.value))}
+            className="h-7 rounded-lg border border-border bg-surface px-2 text-xs font-semibold text-ink"
+          >
+            {[8, 12, 16, 24, 32, 48, 64].map((gb) => (
+              <option key={gb} value={gb}>
+                {gb} GB {hardware.detected_ram_gb === gb ? "(this machine)" : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button onClick={() => void load(ollamaUrl)} className="flex h-8 items-center gap-1 rounded-lg px-2 text-xs text-muted hover:bg-hover" aria-label="Refresh">
+          <RefreshCw size={13} /> Refresh
+        </button>
+      </div>
+
+      {/* Cost & Savings Hero */}
+      <section className="rounded-2xl border border-moss/30 bg-moss-soft/40 p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wide text-moss">
+              Cost optimizer · Active mode: {MODE_META[data.active_config.mode].label}
+            </p>
+            <p className="mt-1 text-3xl font-bold tabular-nums text-ink">
+              Save ${monthlySaved.toFixed(2)}/mo <span className="text-lg font-semibold text-moss">({savedPct}% lower API spend)</span>
+            </p>
+            <p className="mt-1 text-xs text-muted">
+              Cloud baseline: <b>${costs.cloud_monthly_usd.toFixed(2)}/mo</b> → Selected configuration: <b>${projectedMonthly.toFixed(2)}/mo</b>
+              {costs.scale_note ? ` · ${costs.scale_note}` : ""}
+            </p>
+          </div>
+          <div className="rounded-xl border border-border bg-surface px-3 py-2 text-xs">
+            <div className="font-semibold text-ink">Live session routing</div>
+            <div className="mt-0.5 text-muted">
+              <b>{stats.local_llm_calls}</b> local Gemma · <b>{stats.local_embed_calls}</b> local embeddings · <b>{stats.cloud_llm_calls}</b> cloud
+              {stats.fallbacks_to_local > 0 ? ` · ${stats.fallbacks_to_local} 429s rescued locally` : ""}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Usage History Analysis + Recommended Gemma Stack */}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <section className="rounded-xl border border-border bg-surface p-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-bold">Workspace usage profile ({usage.window_days}d)</h2>
+            <span className="rounded-full bg-brand-soft px-2.5 py-0.5 text-[11px] font-semibold text-brand">{usage.profile_label}</span>
+          </div>
+          <p className="mt-1 text-xs text-muted">
+            Counted from real workspace activity: {usage.counts.total_questions} questions, {usage.counts.fast_ops} fast classifier/scope ops,{" "}
+            {usage.counts.total_files} files, {usage.counts.research_ops} research runs, and {usage.counts.indexed_chunks} indexed chunks.
+          </p>
+          <div className="mt-3 space-y-2.5 text-xs">
+            {(
+              [
+                ["Fast signals & quick Q&A", usage.shares_pct.fast_and_simple, "Scope checks, promises, session titles & 0/1-tool answers"],
+                ["Multi-tool agentic turns", usage.shares_pct.agentic, "Drawing register, Spec Check, plant data & shortcuts"],
+                ["Drawings, MTCs & photos", usage.shares_pct.vision, "Multimodal PDFs, certificates & shop-floor defect photos"],
+                ["Multi-agent Research", usage.shares_pct.research, "Parallel wave researchers + verifying critic"],
+              ] as const
+            ).map(([label, pct, hint]) => (
+              <div key={label}>
+                <div className="flex justify-between font-medium">
+                  <span>{label}</span>
+                  <span className="tabular-nums">{pct}%</span>
+                </div>
+                <div className="mt-1 h-2 overflow-hidden rounded-full bg-canvas">
+                  <div className="h-full rounded-full bg-brand" style={{ width: `${Math.max(pct, 3)}%` }} />
+                </div>
+                <p className="mt-0.5 text-[11px] text-muted">{hint}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section className="flex flex-col justify-between rounded-xl border border-brand/30 bg-brand-soft/25 p-4">
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-brand">
+                <Sparkles size={14} /> Recommended for your usage &amp; laptop
+              </span>
+              <span className="rounded-full bg-surface px-2 py-0.5 font-mono text-[11px] text-muted">
+                {hardware.cpu} · {hardware.effective_ram_gb} GB RAM
+              </span>
+            </div>
+            <h3 className="mt-1.5 text-lg font-bold text-ink">
+              {rec.agent_model} + {rec.embed_model} <span className="text-sm font-medium text-muted">(~{rec.total_ram_gb} GB RAM)</span>
+            </h3>
+            <ul className="mt-2.5 space-y-1.5 text-xs text-ink/90">
+              {rec.reasons.map((r, i) => (
+                <li key={i} className="flex items-start gap-1.5">
+                  <Check size={13} className="mt-0.5 shrink-0 text-brand" />
+                  <span>{r}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-border/70 pt-3">
+            <button
+              type="button"
+              onClick={applyRecommended}
+              className="flex h-8 items-center gap-1.5 rounded-lg bg-brand px-3 text-xs font-semibold text-white hover:bg-brand-strong"
+            >
+              <Sparkles size={13} /> Select recommended stack
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard.writeText(`ollama serve & ${rec.cli_setup}`);
+                toast("Copied Ollama setup command.");
+              }}
+              className="flex h-8 items-center gap-1 rounded-lg border border-border bg-surface px-2.5 text-xs font-medium text-ink hover:bg-hover"
+            >
+              <Copy size={12} /> Copy CLI setup
+            </button>
+          </div>
+        </section>
+      </div>
+
+      {/* Local Ollama Connection & Model Catalog */}
+      <section className="rounded-xl border border-border bg-surface p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="flex items-center gap-1.5 text-sm font-bold">
+              <Plug size={15} className="text-brand" /> On-laptop Ollama runtime &amp; Gemma models
+            </h2>
+            <p className="text-xs text-muted">
+              Run <code className="rounded bg-canvas px-1 py-0.5 font-mono">ollama serve</code> on your laptop to serve Gemma and 768-d EmbeddingGemma with zero API cost.
+            </p>
+          </div>
+          <span
+            className={clsx(
+              "inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold",
+              ollama.reachable ? "bg-moss-soft text-moss" : "bg-amber-soft text-amber",
+            )}
+          >
+            {ollama.reachable ? <CheckCircle2 size={13} /> : <AlertTriangle size={13} />}
+            {ollama.reachable ? `Connected · ${ollama.installed.length} model${ollama.installed.length === 1 ? "" : "s"} pulled` : "Ollama not detected"}
+          </span>
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <input
+            value={ollamaUrl}
+            onChange={(e) => setOllamaUrl(e.target.value)}
+            placeholder="http://localhost:11434"
+            aria-label="Local Ollama URL"
+            className="h-9 w-72 rounded-lg border border-border bg-canvas/50 px-3 font-mono text-xs outline-none focus:border-brand"
+          />
+          <button
+            type="button"
+            onClick={probeEndpoint}
+            disabled={probing}
+            className="flex h-9 items-center gap-1.5 rounded-lg border border-border px-3 text-xs font-semibold hover:bg-hover disabled:opacity-50"
+          >
+            {probing ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />} Test connection
+          </button>
+          {!ollama.reachable && (
+            <span className="text-xs text-muted">
+              {hardware.on_cloud_run
+                ? "Running on Cloud Run: run Saathi with SAATHI_LOCAL=1 on your laptop to connect directly to localhost:11434."
+                : ollama.error || "Install from ollama.com, run `ollama serve`, then click Test connection."}
+            </span>
+          )}
+        </div>
+
+        {/* Gemma LLM Cards */}
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {data.catalog.llm.map((m) => {
+            const isRec = m.tag === rec.agent_model;
+            const isSelected = m.tag === agentModel;
+            const isInstalled = installedSet.has(m.tag);
+            const fitsRam = m.ram_gb <= hardware.usable_model_ram_gb;
+            const pullState = data.pulls[m.tag];
+            return (
+              <div
+                key={m.tag}
+                className={clsx(
+                  "flex flex-col justify-between rounded-xl border p-3 text-xs transition",
+                  isSelected ? "border-brand bg-brand-soft/20" : "border-border bg-canvas/30",
+                )}
+              >
+                <div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-bold text-ink">{m.name}</span>
+                    <span className="rounded bg-surface px-1.5 py-0.5 font-mono text-[10px] text-muted">{m.tag}</span>
+                    {isRec && <span className="rounded-full bg-brand-soft px-2 py-0.5 text-[10px] font-semibold text-brand">Best match</span>}
+                    {isInstalled && <span className="rounded-full bg-moss-soft px-2 py-0.5 text-[10px] font-semibold text-moss">Installed</span>}
+                  </div>
+                  <p className="mt-0.5 font-medium text-muted">
+                    {m.tier} · ~{m.ram_gb} GB RAM · {m.context_k}K ctx
+                  </p>
+                  <p className="mt-1.5 text-[11px] text-muted">{m.best_for}</p>
+                  {!fitsRam && (
+                    <p className="mt-1 text-[11px] font-medium text-rust">
+                      Needs {m.min_host_ram_gb} GB+ laptop RAM (exceeds 60% budget of {hardware.effective_ram_gb} GB).
+                    </p>
+                  )}
+                  {pullState && (
+                    <p className="mt-1 text-[11px] font-medium text-brand">
+                      {pullState.status === "pulling" ? "⏳ " : pullState.status === "done" ? "✓ " : "⚠ "}
+                      {pullState.detail}
+                    </p>
+                  )}
+                </div>
+                <div className="mt-3 flex items-center gap-1.5 border-t border-border/60 pt-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAgentModel(m.tag);
+                      if (m.ram_gb <= 3.5) setFastModel(m.tag);
+                    }}
+                    className={clsx(
+                      "h-7 rounded-lg px-2.5 text-[11px] font-semibold",
+                      isSelected ? "bg-brand text-white" : "border border-border bg-surface text-ink hover:bg-hover",
+                    )}
+                  >
+                    {isSelected ? "✓ Selected" : "Select"}
+                  </button>
+                  {ollama.reachable && !isInstalled && data.can_modify && (
+                    <button
+                      type="button"
+                      disabled={pullState?.status === "pulling"}
+                      onClick={() => pullTag(m.tag)}
+                      className="h-7 rounded-lg border border-border bg-surface px-2.5 text-[11px] font-medium text-ink hover:bg-hover disabled:opacity-50"
+                    >
+                      {pullState?.status === "pulling" ? "Pulling…" : "Pull via Ollama"}
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Dedicated EmbeddingGemma 768-d Card */}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-canvas/40 p-3 text-xs">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-bold text-ink">{embedMeta.name}</span>
+              <span className="rounded bg-surface px-1.5 py-0.5 font-mono text-[10px] text-muted">{embedMeta.tag} · {embedMeta.dimensions}-d</span>
+              <span className="rounded-full bg-moss-soft px-2 py-0.5 text-[10px] font-semibold text-moss">
+                {embedInstalled ? "Installed" : "+0.4 GB RAM · $0 Embeddings"}
+              </span>
+            </div>
+            <p className="mt-1 text-muted">{embedMeta.best_for}</p>
+          </div>
+          <div className="flex items-center gap-3">
+            {ollama.reachable && !embedInstalled && data.can_modify && (
+              <button
+                type="button"
+                disabled={data.pulls[embedMeta.tag]?.status === "pulling"}
+                onClick={() => pullTag(embedMeta.tag)}
+                className="h-8 rounded-lg border border-border bg-surface px-3 font-medium hover:bg-hover disabled:opacity-50"
+              >
+                {data.pulls[embedMeta.tag]?.status === "pulling" ? "Pulling…" : `Pull ${embedMeta.tag}`}
+              </button>
+            )}
+            <div className="flex items-center gap-2">
+              <span className="font-medium text-ink">Use local EmbeddingGemma</span>
+              <Switch
+                on={mode === "full_local" ? true : mode === "cloud" ? false : useLocalEmbed}
+                onChange={(v) => {
+                  if (mode === "cloud") setMode("smart_cost");
+                  setUseLocalEmbed(v);
+                }}
+                label="Use local EmbeddingGemma 768-d"
+              />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Mode Selection, Fast-Tier Override & Activation */}
+      <section className="space-y-4 rounded-xl border border-border bg-surface p-4">
+        <div>
+          <h2 className="text-sm font-bold">Choose cost &amp; execution mode</h2>
+          <p className="text-xs text-muted">Changes take effect immediately across Ask Saathi, Shortcuts, Spec Check, and background ingestion with zero restart.</p>
+        </div>
+
+        <div className="grid gap-3 md:grid-cols-3">
+          {(["full_local", "smart_cost", "cloud"] as const).map((k) => {
+            const meta = MODE_META[k];
+            const active = mode === k;
+            return (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setMode(k)}
+                aria-pressed={active}
+                className={clsx(
+                  "flex flex-col justify-between rounded-xl border p-3 text-left text-xs transition",
+                  active ? "border-brand bg-brand-soft/30 ring-1 ring-brand" : "border-border hover:bg-canvas/50",
+                )}
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-ink">{meta.label}</span>
+                  </div>
+                  <span className="mt-1 inline-block rounded-full bg-moss-soft px-2 py-0.5 text-[10px] font-semibold text-moss">{meta.badge}</span>
+                  <p className="mt-2 text-[11px] text-muted">{meta.desc}</p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {mode !== "cloud" && (
+          <div className="flex flex-wrap items-center gap-4 border-t border-border pt-3 text-xs">
+            <label className="flex items-center gap-2 font-medium">
+              Primary agent &amp; vision model:
+              <select value={agentModel} onChange={(e) => setAgentModel(e.target.value)} className="h-8 rounded-lg border border-border bg-surface px-2 font-mono text-xs">
+                {data.catalog.llm.map((m) => (
+                  <option key={m.tag} value={m.tag}>
+                    {m.tag} ({m.ram_gb} GB)
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex items-center gap-2 font-medium">
+              Fast classifier / scope model:
+              <select value={fastModel} onChange={(e) => setFastModel(e.target.value)} className="h-8 rounded-lg border border-border bg-surface px-2 font-mono text-xs">
+                {data.catalog.llm.map((m) => (
+                  <option key={m.tag} value={m.tag}>
+                    {m.tag} ({m.ram_gb} GB)
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
+
+        {/* Vector index health & re-index status */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-canvas/50 p-3 text-xs">
+          <div>
+            <span className="font-semibold text-ink">768-d Vector index space: </span>
+            <code className="rounded bg-surface px-1.5 py-0.5 font-mono">{vIndex.active_embed_space}</code>
+            <span className="ml-2 text-muted">({vIndex.total_chunks} chunks indexed)</span>
+            {vIndex.needs_reindex && vIndex.reindex.status !== "running" && (
+              <p className="mt-1 text-amber">
+                {vIndex.mismatched_chunks} existing chunk{vIndex.mismatched_chunks === 1 ? "" : "s"} were embedded with another model and should be re-indexed into{" "}
+                <b>{vIndex.active_embed_space}</b>.
+              </p>
+            )}
+            {vIndex.reindex.status === "running" && (
+              <p className="mt-1 flex items-center gap-1.5 font-medium text-brand">
+                <Loader2 size={12} className="animate-spin" /> Re-indexing workspace vectors: {vIndex.reindex.done}/{vIndex.reindex.total}…
+              </p>
+            )}
+            {vIndex.reindex.status === "done" && vIndex.reindex.total > 0 && !vIndex.needs_reindex && (
+              <p className="mt-1 text-moss">✓ All {vIndex.reindex.done} vectors synchronized with {vIndex.reindex.embed_model}.</p>
+            )}
+          </div>
+          {data.can_modify && vIndex.total_chunks > 0 && (
+            <button
+              type="button"
+              disabled={vIndex.reindex.status === "running"}
+              onClick={runReindex}
+              className="h-8 rounded-lg border border-border bg-surface px-3 font-semibold hover:bg-hover disabled:opacity-50"
+            >
+              {vIndex.reindex.status === "running" ? "Re-indexing…" : "Re-index vectors"}
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={activate}
+            disabled={saving || !data.can_modify}
+            className="flex h-9 items-center gap-2 rounded-lg bg-brand px-4 text-sm font-semibold text-white hover:bg-brand-strong disabled:opacity-50"
+          >
+            {saving && <Loader2 size={14} className="animate-spin" />} Activate configuration
+          </button>
+          {!data.can_modify && (
+            <span className="text-xs text-muted">
+              Shared public demo logins are read-only on Cloud Run. Run Saathi locally (<code className="font-mono">SAATHI_LOCAL=1</code>) or sign into your own workspace to activate local Gemma.
+            </span>
+          )}
+          {data.active_config.updated_by && (
+            <span className="ml-auto text-xs text-muted">
+              Last updated by {data.active_config.updated_by}
+            </span>
+          )}
+        </div>
+      </section>
     </div>
   );
 }
