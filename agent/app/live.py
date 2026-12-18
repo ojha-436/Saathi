@@ -719,6 +719,9 @@ class AnnounceIn(BaseModel):
 @router.post("/announce")
 def announce(body: AnnounceIn, user=Depends(current_user)):
     """The spoken notice played when Saathi starts listening (Gemini TTS), cached per person and language."""
+    from .main import rate_limit
+
+    rate_limit(user["uid"], "live_announce", 10)
     name = user["name"]
     text = (f"Namaste sabhi ko. Yeh meeting {name} ke liye Saathi dwara transcribe ki ja rahi hai. Audio save nahi hota."
             if body.lang == "hi" else f"Hello everyone. This meeting is being transcribed by Saathi for {name}. Audio is not stored.")

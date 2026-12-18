@@ -288,7 +288,7 @@ def create_record(body: RecordIn, bg: BackgroundTasks, user=Depends(current_user
                 kept_media.append(m)
         media = kept_media
     team = _quality_team(user["org_id"])
-    owner = (same_org(user, [body.owner]) or [None])[0] if body.owner else None
+    owner = next((u for u in same_org(user, [body.owner]) if role_in(user_profile(u), user["org_id"]) != "guest"), None) if body.owner else None
     owner = owner or (team[0] if team else user["uid"])
     participants = sorted(set(team) | {owner} | (set() if anonymous else {user["uid"]}))
     number = _counter(user["org_id"], body.type)
@@ -374,9 +374,9 @@ def update_record(rid: str, body: RecordPatch, bg: BackgroundTasks, user=Depends
     if body.owner:
         if not can_manage:
             raise HTTPException(403, "Only the owner or the quality team can reassign")
-        new = same_org(user, [body.owner])
+        new = [u for u in same_org(user, [body.owner]) if role_in(user_profile(u), user["org_id"]) != "guest"]
         if not new:
-            raise HTTPException(400, "That person isn't in your workspace")
+            raise HTTPException(400, "That person isn't a member of your workspace")
         upd["owner"] = new[0]
         upd["participants"] = firestore.ArrayUnion([new[0]])
         notify(new[0], "record", f"{r['number']} assigned to you", r["fields"].get("title") or "", actor=user, source_ref=f"rec:{rid}")

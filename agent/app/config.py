@@ -50,6 +50,8 @@ TASKS_SA = os.getenv("TASKS_SA", f"saathi-agent@{PROJECT}.iam.gserviceaccount.co
 WORKER_URL = os.getenv("WORKER_URL", "").rstrip("/")
 # Which routes this instance serves: "api" (public REST + WebSockets), "worker" (job endpoints only), "all" (local dev)
 SAATHI_ROLE = os.getenv("SAATHI_ROLE", "all")
+if os.getenv("K_SERVICE") and SAATHI_ROLE == "all":
+    raise RuntimeError("SAATHI_ROLE must be 'api' or 'worker' on Cloud Run")
 
 COMPANY = os.getenv("COMPANY_NAME", "Shakti Rail Components")
 # Optional allow-list of email domains for new accounts (comma-separated). Empty = anyone can sign up (demo mode).

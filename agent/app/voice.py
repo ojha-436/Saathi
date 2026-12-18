@@ -176,7 +176,7 @@ async def voice_ws(ws: WebSocket):
     turn = {"user": "", "saathi": "", "tools": [], "refs": []}
     # awaiting: a tool response was just sent and the spoken answer hasn't started. Gemini closes the turn that ended in the
     # tool call before the answer turn begins; that turn_complete is not the end of the exchange.
-    state = {"last_user": "", "last_activity": time.monotonic(), "talking": False, "awaiting": False}
+    state = {"last_user": "", "last_activity": time.monotonic(), "talking": False, "awaiting": False, "turn_seq": 0}
     audio_q: asyncio.Queue = asyncio.Queue(maxsize=400)
     stop = asyncio.Event()
 
@@ -206,7 +206,9 @@ async def voice_ws(ws: WebSocket):
                 kind = (args.get("type") or "ncr").lower()
                 kind = kind if kind in ("ncr", "downtime", "safety") else "ncr"
                 d = await asyncio.to_thread(draft_from_text, user, kind, args.get("description", ""))
+                d["draft_turn"] = state["turn_seq"]
                 drafts[d["draft_id"]] = d
+                turn["user"] = ""
                 state["last_user"] = ""  # require a fresh user reply after the draft is created before filing
                 await send({"type": "draft", "draft": d})
                 f = d["fields"]
@@ -216,7 +218,7 @@ async def voice_ws(ws: WebSocket):
                 did = args.get("draft_id", "")
                 if did not in drafts:
                     return {"error": "No such draft in this conversation. Draft it first."}
-                if not confirmed(state["last_user"]):
+                if state["turn_seq"] <= drafts[did].get("draft_turn", -1) or not confirmed(state["last_user"]):
                     return {"error": "The user has not confirmed yet. Read the draft back and ask them to confirm."}
                 return await file_draft(did)
             if name == "draft_reminder":
@@ -353,6 +355,7 @@ async def voice_ws(ws: WebSocket):
                             if sc.interrupted:
                                 await send({"type": "interrupted"})
                             if sc.turn_complete and not state["awaiting"]:
+                                state["turn_seq"] += 1
                                 await send({"type": "turn_complete"})
                                 await save_turn()
                         if p.done():

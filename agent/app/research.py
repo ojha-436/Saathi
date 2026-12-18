@@ -220,17 +220,20 @@ def _evidence(tool, args, tool_context, tool_response):
 
     def walk(o):
         if isinstance(o, dict):
-            ref = o.get("ref")
-            if isinstance(ref, str) and REF_RE.fullmatch(ref):
-                found.setdefault(ref, _snippet(o))
-            for v in o.values():
-                walk(v)
+            for rk in ("ref", "source_ref"):
+                ref = o.get(rk)
+                if isinstance(ref, str) and REF_RE.fullmatch(ref):
+                    found.setdefault(ref, _snippet(o))
+            if isinstance(o.get("refs"), list):
+                for ref in o["refs"]:
+                    if isinstance(ref, str) and REF_RE.fullmatch(ref):
+                        found.setdefault(ref, _snippet(o))
+            for k, v in o.items():
+                if k not in ("error", "note"):
+                    walk(v)
         elif isinstance(o, list):
             for v in o:
                 walk(v)
-        elif isinstance(o, str):
-            for m in REF_RE.findall(o):
-                found.setdefault(m, "")
 
     walk(tool_response)
     if tool.name == "plant_data" and isinstance(tool_response.get("chart"), dict) and tool_response["chart"].get("rows"):

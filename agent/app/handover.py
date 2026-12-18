@@ -158,9 +158,10 @@ def gather(chat: dict, shift: dict) -> dict:
             continue
         in_chat = r.get("chat_id") == chat_id
         in_area = bool(area_toks & set(ai.keywords(f"{f.get('location') or ''} {f.get('machine') or ''}")))
+        all_participants = set(chat.get("members") or []) <= set(r.get("participants") or [])
         if r.get("type") == "safety" and not in_chat:
             continue  # safety reports reach a handover only if they were posted to this chat
-        if not (in_chat or in_area) or (guests and not in_chat):
+        if not (in_chat or (in_area and all_participants)) or (guests and not in_chat):
             continue
         ref = f"rec:{s.id}"
         refs.add(ref)
@@ -388,6 +389,8 @@ def sign(hid: str, user=Depends(current_user)):
 def acknowledge(hid: str, user=Depends(current_user)):
     from .main import notify
 
+    if user.get("org_role") == "guest":
+        raise HTTPException(403, "Guests can't acknowledge handovers")
     ref, h = _handover_for(hid, user)
     if h["status"] == "draft":
         raise HTTPException(409, "The handover isn't signed yet")
@@ -411,6 +414,8 @@ class SettingsIn(BaseModel):
 @router.post("/api/chats/{chat_id}/handover")
 def set_enabled(chat_id: str, body: SettingsIn, user=Depends(current_user)):
     """Turns on automatic end-of-shift drafts for a bay/line chat (channel owners and admins; any member of a group)."""
+    if user.get("org_role") == "guest":
+        raise HTTPException(403, "Guests can't change handover settings")
     chat = get_chat_for_member(chat_id, user["uid"])
     if chat.get("type") == "dm":
         raise HTTPException(400, "Not for direct messages")

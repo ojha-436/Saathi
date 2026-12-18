@@ -10,9 +10,11 @@ Security model
 - Disconnect revokes at Google and deletes the connection, synced items and their search index.
 """
 import base64
+import hmac
 import html
 import json
 import logging
+import os
 import re
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -267,7 +269,7 @@ def sync_now(bg: BackgroundTasks, user=Depends(current_user)):
 @router.post("/cron/sync")
 def cron_sync(bg: BackgroundTasks, x_cron_secret: str = Header(default="")):
     """Cloud Scheduler, every 10 minutes."""
-    if x_cron_secret != CRON_SECRET:
+    if (os.getenv("K_SERVICE") and CRON_SECRET == "dev-cron-secret") or not hmac.compare_digest(x_cron_secret, CRON_SECRET):
         raise HTTPException(403, "Forbidden")
     uids = [s.get("uid") for s in db.collection("connections").where(filter=FieldFilter("status", "==", "active")).stream()]
     for uid in uids:

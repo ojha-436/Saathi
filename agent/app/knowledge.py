@@ -188,6 +188,9 @@ def _own(kid: str, user: dict):
 
 @router.post("/api/knowledge/{kid}/reindex")
 def reindex(kid: str, bg: BackgroundTasks, user=Depends(current_user)):
+    from .main import rate_limit
+
+    rate_limit(user["uid"], "knowledge_reindex", 6)
     ref, _ = _own(kid, user)
     ref.update({"status": "processing"})
     bg.add_task(_process, kid)

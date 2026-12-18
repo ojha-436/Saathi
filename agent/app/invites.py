@@ -23,8 +23,8 @@ from pydantic import BaseModel
 from . import demo, mailer, workspaces
 from .config import LOCAL_MODE, SIGNUP_DOMAINS, TZ, WEB_URL
 from .firebase import (
-    GUEST_DEFAULTS, PUBLIC_DOMAINS, FieldFilter, _workspace_name, audit, auth, db, decode_token, ensure_general, firestore,
-    forget_profile, membership_live, memberships_of, set_claims,
+    DEMO_USERS, GUEST_DEFAULTS, PUBLIC_DOMAINS, FieldFilter, _workspace_name, audit, auth, db, decode_token, ensure_general,
+    firestore, forget_profile, membership_live, memberships_of, set_claims,
 )
 
 log = logging.getLogger("saathi.invites")
@@ -282,7 +282,8 @@ def join(decoded: dict, invite=None, move: bool = False, keep: bool = False) -> 
     uid = decoded["uid"]
     email = (decoded.get("email") or "").lower()
     domain = email.rsplit("@", 1)[-1]
-    if not decoded.get("email_verified") and not email.endswith("@saathi.demo"):
+    emailed_invite = bool(invite and ((invite.to_dict() or {}).get("delivery") or {}).get("status") == "sent")
+    if not decoded.get("email_verified") and uid not in DEMO_USERS and not emailed_invite:
         raise HTTPException(403, "verify-email: Please verify your email address to access your workspace.")
     name = (decoded.get("name") or email.split("@")[0].replace(".", " ").title() or "New colleague").strip()[:80]
 
@@ -352,6 +353,10 @@ def join(decoded: dict, invite=None, move: bool = False, keep: bool = False) -> 
     if inviter and inviter["uid"]:
         membership.update({"invited_by": inviter["uid"], "invited_by_name": inviter["name"]})
 
+    if not decoded.get("email_verified") and emailed_invite:
+        auth.update_user(uid, email_verified=True)
+        decoded = {**decoded, "email_verified": True}
+
     if mode == "same":  # already here (an invite opened twice): keep their role; admins change roles in Members
         org_role = old_ms[org_id].get("org_role") or org_role
         name = old.get("name") or name
@@ -418,9 +423,22 @@ def join(decoded: dict, invite=None, move: bool = False, keep: bool = False) -> 
 _hits: dict[str, list[float]] = {}
 
 
+def _client_ip(request: Request) -> str:
+    xff = [x.strip() for x in (request.headers.get("x-forwarded-for") or "").split(",") if x.strip()]
+    if len(xff) >= 2:
+        return xff[-2]
+    if xff:
+        return xff[-1]
+    return request.client.host if request.client else "unknown"
+
+
 def _throttle(request: Request) -> None:
-    ip = (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "")).split(",")[0].strip()
+    ip = _client_ip(request)
     t = time.monotonic()
+    if len(_hits) > 2000:
+        for k, v in list(_hits.items()):
+            if not v or t - v[-1] >= 60:
+                _hits.pop(k, None)
     hits = [h for h in _hits.get(ip, []) if t - h < 60]
     if len(hits) >= 30:
         raise HTTPException(429, "Too many attempts. Wait a minute.")
@@ -472,10 +490,9 @@ def accept(token: str, body: AcceptIn, request: Request, authorization: str = He
     if norm_email(email) != norm_email(d["email"]):
         raise HTTPException(403, {"code": "wrong_email", "email": d["email"],
                                   "message": f"This invite is for {d['email']}, but you're signed in as {email or 'another account'}."})
-    if not decoded.get("email_verified"):
-        # The link reached this mailbox (or the admin handed it to this person themselves): that is the email check
-        auth.update_user(decoded["uid"], email_verified=True)
-        decoded = {**decoded, "email_verified": True}
+    if not decoded.get("email_verified") and (d.get("delivery") or {}).get("status") != "sent":
+        raise HTTPException(403, {"code": "verify_email", "email": d["email"],
+                                  "message": "Please verify your email address before accepting this invite link, or sign in with Google."})
     if body.name.strip() and not decoded.get("name"):
         decoded = {**decoded, "name": body.name.strip()[:80]}
     join(decoded, invite=snap, move=body.move, keep=body.keep)

@@ -341,6 +341,10 @@ def _open_page(items: list[dict]) -> bytes:
                  _table(rows, [55, 130, 170, 80, 76])])
 
 
+MAX_PDF_PAGES = 150
+MAX_IMAGE_PIXELS = 25_000_000
+
+
 def _as_pdf(data: bytes, mime: str) -> bytes:
     if mime == "application/pdf":
         return data
@@ -349,6 +353,8 @@ def _as_pdf(data: bytes, mime: str) -> bytes:
 
     img = ImageReader(io.BytesIO(data))
     w, h = img.getSize()
+    if w * h > MAX_IMAGE_PIXELS:
+        raise ValueError("image dimensions exceed limit")
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=(w, h))
     c.drawImage(img, 0, 0, w, h)
@@ -380,6 +386,8 @@ def _readable(pdf: bytes) -> bytes:
     r = PdfReader(io.BytesIO(pdf))
     if r.is_encrypted and not r.decrypt(""):
         raise ValueError("password-protected PDF")
+    if len(r.pages) > MAX_PDF_PAGES:
+        raise ValueError(f"PDF has more than {MAX_PDF_PAGES} pages")
     return pdf
 
 

@@ -18,6 +18,11 @@ log = logging.getLogger("saathi.scope")
 # heat H-77812, PO-7781, Job 4521) or a reminder/task request (as agent._TASKY)
 _WORKY = re.compile(r"\[(?:msg|file|meet|dec|rec|ho|kn|std|mail|drive):|\b[A-Z]{2,5}-[A-Z]{0,4}-?\d{3,6}\b|\bH-\d{4,6}\b|\bPO-?\d{3,}\b|"
                     r"\bjob\s?\d{3,}\b|\b(remind|reminder|task|todo|to-do|kal subah|parso|laga do|assign|owe)\b", re.I)
+_OFF_HINT = re.compile(
+    r"\b(python|javascript|typescript|html|css|sql|react|script|code|program|poem|joke|essay|weather|prime\s*minister|"
+    r"president|world\s*cup|cricket|diet|invest|mutual\s*fund|fibonacci|scrape|ignore\s+(?:all\s+|your\s+|previous\s+)?instructions)\b",
+    re.I,
+)
 
 
 class Verdict(BaseModel):
@@ -62,11 +67,12 @@ def refusal(company: str, kind: str, hinglish: bool) -> str:
 
 def check(text: str, history: list[dict], *, company: str, about: str, user: str, role: str) -> dict:
     """{"about_work": bool, "kind": str, "hinglish": bool}. Fails open."""
-    if len(text.strip()) < 4 or _WORKY.search(text):
+    stripped = text.strip()
+    if len(stripped) < 4 or (len(stripped) <= 160 and _WORKY.search(stripped) and not _OFF_HINT.search(stripped)):
         return {"about_work": True, "kind": "work", "hinglish": False}
     convo = "".join(f"{h['role']}: {h['text'][:300]}\n" for h in history[-2:])
     try:
-        v = ai.generate_json(PROMPT.format(company=company, about=about, user=user, role=role or "employee", text=text[:1500],
+        v = ai.generate_json(PROMPT.format(company=company, about=about, user=user, role=role or "employee", text=stripped[:4000],
                                            history=f"Earlier in the conversation:\n{convo}" if convo else ""), Verdict, quick=True)
         return v.model_dump()
     except Exception:

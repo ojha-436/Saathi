@@ -89,7 +89,8 @@ def _save(dec_id: str, org_id: str, d: DecisionDetail, *, members: list[str], ch
     valid = {c["id"]: c for c in candidates}
     for old in d.supersedes:
         if old in valid and (valid[old].get("decided_at") or decided_at) <= decided_at:
-            db.collection("decisions").document(old).update({"status": "superseded", "superseded_by": dec_id, "superseded_at": decided_at})
+            if valid[old].get("chat_id") == chat_id or set(valid[old].get("members") or []) <= set(members):
+                db.collection("decisions").document(old).update({"status": "superseded", "superseded_by": dec_id, "superseded_at": decided_at})
     text = (f"Decision: {doc['title']}\nTopic: {doc['topic']}\nWhy: {doc['rationale'] or 'not recorded'}\n"
             f"Alternatives considered: {', '.join(doc['alternatives']) or 'none recorded'}\nDecided by: {doc['decided_by'] or 'unknown'}\n"
             f"Concerns: {', '.join(doc['tags'])}")

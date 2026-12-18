@@ -147,6 +147,8 @@ def visible(d: dict, uid: str) -> dict:
 
 
 def lookup(org_id: str, drawing_no: str, uid: str) -> dict | None:
+    if role_in(user_profile(uid), org_id) == "guest":
+        return None
     snap = db.collection("drawings").document(drawing_id(org_id, drawing_no)).get()
     return visible(snap.to_dict(), uid) if snap.exists else None
 
@@ -196,6 +198,10 @@ class StampIn(BaseModel):
     rev: str
 
 
+MAX_PDF_PAGES = 150
+MAX_IMAGE_PIXELS = 25_000_000
+
+
 def _stamp(pdf_or_image: bytes, mime: str, qr_png: bytes, lines: list[str]) -> bytes:
     from pypdf import PdfReader, PdfWriter
     from reportlab.lib.utils import ImageReader
@@ -204,12 +210,16 @@ def _stamp(pdf_or_image: bytes, mime: str, qr_png: bytes, lines: list[str]) -> b
     if mime != "application/pdf":  # images become a one-page PDF first
         img = ImageReader(io.BytesIO(pdf_or_image))
         w, h = img.getSize()
+        if w * h > MAX_IMAGE_PIXELS:
+            raise ValueError("image dimensions exceed limit")
         buf = io.BytesIO()
         c = canvas.Canvas(buf, pagesize=(w, h))
         c.drawImage(img, 0, 0, w, h)
         c.save()
         pdf_or_image = buf.getvalue()
     reader = PdfReader(io.BytesIO(pdf_or_image))
+    if len(reader.pages) > MAX_PDF_PAGES:
+        raise ValueError("PDF has too many pages")
     writer = PdfWriter()
     for i, page in enumerate(reader.pages):
         pw, ph = float(page.mediabox.width), float(page.mediabox.height)
@@ -284,8 +294,13 @@ def verify(token: str, request: Request):
     """Public verdict for a printed controlled copy. Never returns file content or people's names."""
     import time
 
-    ip = (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "")).split(",")[0].strip()
+    xff = [x.strip() for x in (request.headers.get("x-forwarded-for") or "").split(",") if x.strip()]
+    ip = xff[-2] if len(xff) >= 2 else (xff[-1] if xff else (request.client.host if request.client else "unknown"))
     t = time.monotonic()
+    if len(_scan_hits) > 2000:
+        for k, v in list(_scan_hits.items()):
+            if not v or t - v[-1] >= 60:
+                _scan_hits.pop(k, None)
     hits = [h for h in _scan_hits.get(ip, []) if t - h < 60]
     if len(hits) >= 30:
         raise HTTPException(429, "Too many scans. Wait a minute.")

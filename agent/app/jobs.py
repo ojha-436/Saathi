@@ -69,7 +69,7 @@ async def _run(kind: str, arg: str) -> None:
 @router.post("/tasks/{kind}/{arg}")
 async def run_task(kind: str, arg: str, x_cloudtasks_queuename: str = Header(default="")):
     """Called by Cloud Tasks only: the worker service is private (Cloud Run IAM checks the OIDC token before this runs)."""
-    if kind not in _handlers or not x_cloudtasks_queuename:
+    if kind not in _handlers or not x_cloudtasks_queuename or (TASKS_MODE == "cloudtasks" and x_cloudtasks_queuename not in QUEUES.values()):
         raise HTTPException(404, "Not found")
     await _run(kind, arg)  # an exception → 500 → Cloud Tasks retries with backoff
     return {"ok": True}

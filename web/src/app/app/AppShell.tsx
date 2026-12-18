@@ -74,7 +74,7 @@ export function AppShell() {
           const qs = params.toString();
           window.history.replaceState(null, "", `${window.location.pathname}${qs ? `?${qs}` : ""}${window.location.hash}`);
         }
-        if (VALID_DEMO.has(persona) && u?.email !== `${persona}@saathi.demo`) {
+        if (VALID_DEMO.has(persona) && (!u || u.email?.endsWith("@saathi.demo")) && u?.email !== `${persona}@saathi.demo`) {
           try {
             await signInWithPassword(`${persona}@saathi.demo`, DEMO_PASSWORD);
             return; // onAuth runs again with the demo colleague
